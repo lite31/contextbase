@@ -1,0 +1,83 @@
+version: '3'
+
+vars:
+  # Render on each run so even a one-command port override reaches the attachment.
+  # Only the DuckDB process needs the service-issued token and libpq credentials.
+  DUCKDB_RUN: |-
+    {{.RUN}} 'PG_STORE,PG_DATABASE,DUCKDB,DUCKDB_AGENT_MODE,UC_HOME,UC_CATALOG,UC_SCHEMA,UC_PORT,NL_RAILWAY_DIR{{if ne .TASK "duckdb:file"}},TYPESAFE_API_KEY{{end}}' -- sh -ec '
+      token="$UC_HOME/etc/conf/token.txt"
+      test -s "$token" || { echo "Missing $token. Run task uc:up first." >&2; exit 1; }
+      mkdir -p data "$(dirname "$DUCKDB")"
+      gomplate -f config/duckdb/init.sql.tmpl -o data/duckdb-init.sql
+      UC_TOKEN="$(cat "$token")" exec minipg run "$PG_STORE" -d "$PG_DATABASE" -- duckdb -init data/duckdb-init.sql "$DUCKDB" "$@"
+    ' --
+  EXTENSIONS:
+    - iceberg # reads and writes Apache Iceberg tables via Unity Catalog REST
+    - postgres # attaches the local MiniPG Postgres database
+  COMMUNITY_EXTENSIONS:
+    - jev # plain-English TypeSafe System One SQL predicates
+  # openivm and querio_jev return HTTP 404 on DuckDB v1.5.5 (osx_arm64) and are omitted without a fallback.
+
+tasks:
+  check-cli:
+    internal: true
+    cmds:
+      - |
+        {{.RUN}} DUCKDB_VERSION -- sh -ec '
+          case "$(duckdb --version 2>/dev/null)" in
+            "v$DUCKDB_VERSION "*) exit 0 ;;
+            *) echo "This lab needs DuckDB $DUCKDB_VERSION on PATH to match Auto Ontology. Run duckdb --version to check." >&2; exit 1 ;;
+          esac
+        '
+
+  install-cli:
+    desc: Install the pinned DuckDB CLI via install.duckdb.org.
+    cmds:
+      - |
+        {{.RUN}} DUCKDB_VERSION -- sh -ec '
+          installer=$(curl -fsSL https://install.duckdb.org)
+          exec bash -c "$installer"
+        '
+
+  install-ext:
+    desc: Install DuckDB extensions the lab uses.
+    deps:
+      - check-cli
+    cmds:
+      - for:
+          var: EXTENSIONS
+        cmd: duckdb -c "INSTALL {{.ITEM}}"
+      - for:
+          var: COMMUNITY_EXTENSIONS
+        cmd: duckdb -c "INSTALL {{.ITEM}} FROM community"
+
+  sql:
+    desc: Run SQL in DuckDB with MiniPG (pg) and Unity Catalog Iceberg REST (uc) attached, for example task duckdb:sql SQL="SHOW DATABASES".
+    deps:
+      - check-cli
+    requires:
+      vars:
+        - SQL
+    env:
+      DUCKDB_SQL: '{{.SQL}}'
+    cmds:
+      - '{{.DUCKDB_RUN}} -bail -c "$DUCKDB_SQL"'
+
+  shell:
+    desc: Open an interactive DuckDB shell with MiniPG (pg) and Unity Catalog Iceberg REST (uc) attached.
+    deps:
+      - check-cli
+    interactive: true
+    cmds:
+      - '{{.DUCKDB_RUN}}'
+
+  file:
+    desc: Run a SQL file in DuckDB with MiniPG (pg) and Unity Catalog Iceberg REST (uc) attached, for example task duckdb:file FILE=exec/check-evidence.sql.
+    deps:
+      - check-cli
+    requires:
+      vars:
+        - FILE
+    cmds:
+      # Task's env block would let an exported BATCH_NO override the selected batch.
+      - '{{if .BATCH_NO}}BATCH_NO={{.BATCH_NO | shellQuote}} {{end}}{{.DUCKDB_RUN}} -bail -f {{.FILE | shellQuote}}'

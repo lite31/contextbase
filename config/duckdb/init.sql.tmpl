@@ -1,0 +1,13 @@
+-- Rendered by the DuckDB tasks (gomplate) into data/duckdb-init.sql.
+-- Checklist: requires UC_TOKEN and libpq PG* variables in the environment
+-- (provided by DUCKDB_RUN in Task.duckdb.yaml); do not run standalone with bare `duckdb`.
+-- Suppress CREATE SECRET result tables so CLI scripts and CSV output stay clean.
+.output /dev/null
+LOAD iceberg;
+CREATE SECRET uc_iceberg (TYPE iceberg, TOKEN getenv('UC_TOKEN'));
+ATTACH '{{ .Env.UC_CATALOG }}' AS uc (TYPE iceberg, ENDPOINT 'http://127.0.0.1:{{ .Env.UC_PORT }}/api/2.1/unity-catalog/iceberg', SECRET uc_iceberg);
+LOAD postgres;
+-- An empty connection string tells DuckDB's postgres extension to read standard libpq
+-- PGHOST, PGPORT, PGDATABASE, PGUSER, and PGPASSWORD env vars, keeping credentials out of SQL.
+ATTACH '' AS pg (TYPE postgres);
+.output

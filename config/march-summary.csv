@@ -1,0 +1,6 @@
+station_code,target_month,actual_departures,target_departures
+ASD,2025-03-01,20456,21000
+EHV,2025-03-01,10704,10500
+RTD,2025-03-01,15741,17000
+SHL,2025-03-01,20539,20000
+UT,2025-03-01,29070,31000

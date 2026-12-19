@@ -1,0 +1,115 @@
+version: '3'
+
+# Dutch Railways (nl-railway, March 2025, CC BY 4.0 via blobs.duckdb.org).
+# Design: MiniPG holds targets and notes. Iceberg holds the service history.
+# Refresh the local DuckDB summary after each batch and after the deletion
+# so readers can see when Amsterdam falls below its target.
+
+tasks:
+  download:
+    desc: Download the three March 2025 Dutch Railways files, skipping existing files.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          for source in stations.parquet tariffs.parquet nl-railway/services-2025-03.csv.gz; do
+            file="$NL_RAILWAY_DIR/${source##*/}"
+            test ! -f "$file" || continue
+            curl -fsSL --create-dirs -o "$file.part" "https://blobs.duckdb.org/$source"
+            mv "$file.part" "$file"
+          done
+        '
+
+  seed-pg:
+    desc: Seed mutable OLTP tables (station_targets, station_notes, note_labels) in MiniPG and grant SELECT to readonly. Safe to rerun.
+    deps:
+      - ':pg:readonly'
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          # Finish the small fixture before starting a replacement transaction.
+          labels=$(python3 -I scripts/classify_notes.py --offline)
+          minipg exec "$PG_STORE" -d "$PG_DATABASE" -- psql -X -q -v ON_ERROR_STOP=1 -f exec/01-pg-seed.sql
+          printf "%s\n" "$labels" |
+            minipg exec "$PG_STORE" -d "$PG_DATABASE" -- psql -X -q -v ON_ERROR_STOP=1 -f exec/02-pg-load-note-labels.sql
+        '
+
+  seed-uc:
+    desc: Recreate Iceberg tables (stations, services, tariffs) in uc.default and load static stations and restricted tariffs.
+    deps:
+      - download
+    cmds:
+      # Keep CREATE TABLE and INSERT in separate Iceberg commits so DuckDB 1.5.5 avoids 409 branch-create conflicts.
+      - task: ':duckdb:file'
+        vars:
+          FILE: exec/03-uc-schema.sql
+      - task: ':duckdb:file'
+        vars:
+          FILE: exec/04-uc-load-static.sql
+
+  load-batch:
+    internal: true
+    deps:
+      - download
+    cmds:
+      - task: ':duckdb:file'
+        vars:
+          FILE: exec/05-uc-load-batch.sql
+          BATCH_NO: '{{.BATCH_NO}}'
+      - task: refresh-rollup
+
+  batch1:
+    desc: Load March 1-15 Batch 1 (820,495 departures) into uc.default.services and refresh local station_sla_summary.
+    cmds:
+      - task: load-batch
+        vars:
+          BATCH_NO: '1'
+
+  batch2:
+    desc: Load March 16-31 Batch 2 (857,922 departures -> 1,678,417 total; ASD above target) and refresh local station_sla_summary.
+    cmds:
+      - task: load-batch
+        vars:
+          BATCH_NO: '2'
+
+  delete-cancelled:
+    desc: Delete cancelled departures (77,079 rows -> 1,601,338 valid; flips ASD from 21,712 to 20,456, below its 21,000 target) and refresh local station_sla_summary.
+    cmds:
+      - task: ':duckdb:file'
+        vars:
+          FILE: exec/06-uc-delete-cancelled.sql
+      - task: refresh-rollup
+
+  refresh-rollup:
+    desc: Refresh local DuckDB station_sla_summary rollup (plain local table; openivm is unavailable on DuckDB 1.5.5).
+    cmds:
+      - task: ':duckdb:file'
+        vars:
+          FILE: exec/07-duckdb-rollup.sql
+
+  seed:
+    desc: Run full Phase 2 seed (download nl-railway, MiniPG OLTP, Unity Catalog Iceberg Batch 1 -> Batch 2 -> DELETE cancelled, and local rollup).
+    cmds:
+      - task: download
+      - task: seed-pg
+      - task: seed-uc
+      - task: batch1
+      - task: batch2
+      - task: delete-cancelled
+
+  classify-notes:
+    desc: Classify station_notes live with TypeSafe System One (jev), archiving requests/responses under data/jev-requests/. Requires TYPESAFE_API_KEY.
+    cmds:
+      - varlock load --filter TYPESAFE_API_KEY --agent > /dev/null
+      - task: download
+      - >-
+        {{.RUN}} TYPESAFE_API_KEY,PG_STORE,PG_DATABASE,NOTE_LABELS_CSV,NL_RAILWAY_DIR,JEV_REQUESTS_DIR,DUCKDB_AGENT_MODE
+        -- python3 -I scripts/classify_notes.py --check
+
+  load-note-labels:
+    desc: Replace pg.note_labels with affirmative rows from the live classification CSV.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          test -f "$NOTE_LABELS_CSV" || { echo "Run task data:classify-notes first." >&2; exit 1; }
+          minipg exec "$PG_STORE" -d "$PG_DATABASE" -- psql -X -q -v ON_ERROR_STOP=1 -f exec/02-pg-load-note-labels.sql < "$NOTE_LABELS_CSV"
+        '

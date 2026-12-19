@@ -1,0 +1,12 @@
+# Rendered by `task uc:init` (gomplate) into ${UC_HOME}/etc/conf/hibernate.properties
+# Checklist: PG* variables come from `minipg run ... -d unitycatalog` in Task.uc.yaml.
+# Keep the rendered file mode 0600 because it stores MiniPG's Postgres password.
+# The Unity Catalog container reaches MiniPG on the host via host.docker.internal.
+hibernate.connection.driver_class=org.postgresql.Driver
+hibernate.connection.url=jdbc:postgresql://host.docker.internal:{{ .Env.PGPORT }}/{{ .Env.PGDATABASE }}
+hibernate.connection.username={{ .Env.PGUSER }}
+hibernate.connection.password={{ .Env.PGPASSWORD }}
+hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
+# Let Unity Catalog auto-create and migrate its metadata tables in MiniPG on boot.
+hibernate.hbm2ddl.auto=update
+hibernate.show_sql=false

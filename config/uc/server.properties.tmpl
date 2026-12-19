@@ -1,0 +1,11 @@
+# Rendered by `task uc:init` (gomplate) into ${UC_HOME}/etc/conf/server.properties
+server.env=dev
+# Enabling authorization makes Unity Catalog generate etc/conf/token.txt on boot,
+# which exec/uc.sh and Task.duckdb.yaml pass as the bearer token.
+server.authorization=enable
+server.allowed-issuers={{ .Env.UC_ISSUER }}
+server.audiences={{ .Env.UC_AUDIENCE }}
+# Required so DuckDB can CREATE TABLE managed Iceberg tables via REST without pre-registering external paths.
+server.managed-table.enabled=true
+# Varlock resolves the same absolute path for the container mount in compose.yaml.
+storage-root.tables=file://{{ .Env.DATA_STORE_ABS }}

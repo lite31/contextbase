@@ -1,0 +1,11 @@
+# Minimal isolated DuckDB Iceberg reader image for `task uc:check-reader`.
+# Why: `LOAD iceberg` auto-loads `avro` and `httpfs`, so all three DuckDB extensions and
+# sqlglot are installed at build time. The container can then run with `--read-only` on an
+# `--internal` Podman network with zero internet egress.
+FROM docker.io/library/python:3.13-slim
+ARG DUCKDB_VERSION
+ENV DUCKDB_VERSION=${DUCKDB_VERSION}
+RUN pip install --no-cache-dir "duckdb==$DUCKDB_VERSION" sqlglot==26.12.1 \
+    && python -c "import duckdb; duckdb.execute('INSTALL httpfs; INSTALL avro; INSTALL iceberg; LOAD iceberg')"
+COPY uc_reader.py uc_check.py /app/
+ENTRYPOINT ["python", "/app/uc_check.py"]

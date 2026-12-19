@@ -1,0 +1,34 @@
+# Minimal local Unity Catalog OSS server (Podman Compose), backed by MiniPG on the host
+# and local table storage under data/store/.
+# Start with `task pg:serve` and `task uc:up`. Stop with `task uc:down`.
+
+name: contextbase
+
+services:
+  unitycatalog:
+    image: ${UC_IMAGE:?run with Varlock}
+    container_name: ${UC_CONTAINER:?run with Varlock}
+    # Rootless Podman maps container UID 0 to the host user so bind-mounted data/store and 0600 configs stay accessible.
+    user: "0"
+    working_dir: /unitycatalog
+    command: ["/exec/uc.sh", "start"]
+    environment:
+      # Exporting UC_ISSUER/UC_AUDIENCE ensures compose recreates the container when auth settings change.
+      UC_ISSUER: ${UC_ISSUER:?run with Varlock}
+      UC_AUDIENCE: ${UC_AUDIENCE:?run with Varlock}
+    ports:
+      - 127.0.0.1:${UC_PORT:?run with Varlock}:8080
+    # Podman and Docker Desktop provide host.docker.internal; Docker on Linux needs this line.
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./exec/uc.sh:/exec/uc.sh:ro
+      - ./${UC_HOME:?run with Varlock}:/unitycatalog
+      # Mount data/store at the same absolute path so file:// URIs resolve identically on host (DuckDB) and in container (UC).
+      - ${DATA_STORE_ABS:?run with Varlock}:${DATA_STORE_ABS}
+    healthcheck:
+      test: ["CMD", "/exec/uc.sh", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s

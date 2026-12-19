@@ -1,0 +1,38 @@
+{
+  "policy": {
+    "model": "jev-1.14.0",
+    "yes_above": 0.7,
+    "no_below": 0.3
+  },
+  "labels": [
+    { "note_id": 1, "label": "track_closure", "probability": 0.96, "expected": "yes" },
+    { "note_id": 1, "label": "labor_disruption", "probability": 0.04, "expected": "no" },
+    { "note_id": 1, "label": "severe_weather", "probability": 0.03, "expected": "no" },
+    { "note_id": 1, "label": "staffing_shortage", "probability": 0.05, "expected": "no" },
+
+    { "note_id": 2, "label": "track_closure", "probability": 0.08, "expected": "no" },
+    { "note_id": 2, "label": "labor_disruption", "probability": 0.06, "expected": "no" },
+    { "note_id": 2, "label": "severe_weather", "probability": 0.02, "expected": "no" },
+    { "note_id": 2, "label": "staffing_shortage", "probability": 0.03, "expected": "no" },
+
+    { "note_id": 3, "label": "track_closure", "probability": 0.09, "expected": "no" },
+    { "note_id": 3, "label": "labor_disruption", "probability": 0.02, "expected": "no" },
+    { "note_id": 3, "label": "severe_weather", "probability": 0.03, "expected": "no" },
+    { "note_id": 3, "label": "staffing_shortage", "probability": 0.02, "expected": "no" },
+
+    { "note_id": 4, "label": "track_closure", "probability": 0.12, "expected": "no" },
+    { "note_id": 4, "label": "labor_disruption", "probability": 0.03, "expected": "no" },
+    { "note_id": 4, "label": "severe_weather", "probability": 0.95, "expected": "yes" },
+    { "note_id": 4, "label": "staffing_shortage", "probability": 0.93, "expected": "yes" },
+
+    { "note_id": 5, "label": "track_closure", "probability": 0.04, "expected": "no" },
+    { "note_id": 5, "label": "labor_disruption", "probability": 0.02, "expected": "no" },
+    { "note_id": 5, "label": "severe_weather", "probability": 0.52, "expected": "unsettled" },
+    { "note_id": 5, "label": "staffing_shortage", "probability": 0.03, "expected": "no" },
+
+    { "note_id": 6, "label": "track_closure", "probability": 0.02, "expected": "no" },
+    { "note_id": 6, "label": "labor_disruption", "probability": 0.02, "expected": "no" },
+    { "note_id": 6, "label": "severe_weather", "probability": 0.03, "expected": "no" },
+    { "note_id": 6, "label": "staffing_shortage", "probability": 0.04, "expected": "no" }
+  ]
+}

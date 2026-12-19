@@ -1,0 +1,44 @@
+data_layer:
+  databases:
+    - id: db
+      dialect: duckdb
+      schemas:
+        - id: schema
+          name: main
+          database_name: memory
+          tables:
+            - id: table
+              name: station_sla_summary
+              type: table
+              pk: [station_code, target_month]
+              columns:
+                - {id: station_code, name: station_code, type: VARCHAR}
+                - {id: target_month, name: target_month, type: DATE}
+                - {id: actual_departures, name: actual_departures, type: BIGINT}
+                - {id: target_departures, name: target_departures, type: INTEGER}
+semantic_layer:
+  terms:
+    - id: term
+      name: Station SLA Summary
+      represents: [table]
+      columns_attributes:
+        - {id: code, name: station_code, column_id: station_code}
+        - {id: month, name: target_month, column_id: target_month}
+        - {id: actual, name: actual_departures, column_id: actual_departures}
+        - {id: target, name: target_departures, column_id: target_departures}
+  sql_attributes:
+    manual:
+      - id: pct
+        term_id: term
+        name: departure_attainment_pct
+        sql: SELECT ROUND(100.0 * actual_departures / target_departures, 2) AS departure_attainment_pct FROM main.station_sla_summary
+        sql_column_is: [actual_departures, target_departures]
+  custom_analyses:
+    - id: m_departures
+      name: departures
+      sql: SELECT SUM(station_sla_summary.actual_departures) AS departures FROM main.station_sla_summary
+      sql_column_is: [actual_departures]
+    - id: m_attainment_pct
+      name: attainment_pct
+      sql: SELECT 100.0 * SUM(station_sla_summary.actual_departures) / SUM(station_sla_summary.target_departures) AS attainment_pct FROM main.station_sla_summary
+      sql_column_is: [actual_departures, target_departures]

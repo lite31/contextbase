@@ -1,0 +1,84 @@
+version: '3'
+
+# Design: runs Unity Catalog OSS in a container backed by MiniPG (unitycatalog DB)
+# and host files under DATA_STORE, mounted at the identical absolute path inside
+# the container so file:// table URIs work from both host DuckDB and Unity Catalog.
+
+vars:
+  COMPOSE: >-
+    {{.PUBLIC}} 'exec "$CONTAINER_ENGINE" compose "$@"' --
+  UC_EXEC: '{{.COMPOSE}} exec -T unitycatalog /exec/uc.sh'
+
+tasks:
+  init:
+    desc: Create the catalog database and storage and render Unity Catalog configuration.
+    deps:
+      - ':pg:init'
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          conf="$UC_HOME/etc/conf"
+          mkdir -p -m 700 "$UC_HOME" "$conf"
+          chmod 700 "$UC_HOME" "$conf"
+          mkdir -p "$DATA_STORE"
+          # create fails on reruns; minipg run below still requires the database.
+          minipg create "$PG_STORE" "$UC_DATABASE" || true
+          umask 077
+          gomplate -f config/uc/server.properties.tmpl -o "$conf/server.properties"
+          minipg run "$PG_STORE" -d "$UC_DATABASE" -- gomplate -f config/uc/hibernate.properties.tmpl -o "$conf/hibernate.properties"
+          chmod 600 "$conf/server.properties" "$conf/hibernate.properties"
+        '
+
+  up:
+    desc: Start Unity Catalog OSS via Compose and ensure the catalog and schema exist.
+    deps:
+      - init
+    cmds:
+      - '{{.COMPOSE}} up -d --wait'
+      - task: setup
+
+  down:
+    desc: Stop and remove the Unity Catalog OSS container without deleting data.
+    cmds:
+      - '{{.COMPOSE}} down'
+
+  destroy:
+    desc: Stop Unity Catalog and delete the catalog database and Iceberg files.
+    cmds:
+      - '{{.COMPOSE}} down -v'
+      - cmd: >-
+          {{.PUBLIC}} 'minipg drop "$PG_STORE" "$UC_DATABASE"'
+        ignore_error: true
+      - >-
+        {{.PUBLIC}} 'rm -rf -- "$UC_HOME" "$DATA_STORE"'
+
+  logs:
+    desc: Print Unity Catalog container logs. To follow them, run task uc:logs -- -f.
+    cmds:
+      - '{{.COMPOSE}} logs {{.CLI_ARGS}}'
+
+  setup:
+    desc: Create the Unity Catalog catalog and schema.
+    cmds:
+      - >-
+        {{.PUBLIC}} '"$CONTAINER_ENGINE" compose exec -T unitycatalog /exec/uc.sh setup "$UC_CATALOG" "$UC_SCHEMA"'
+
+  status:
+    desc: Print catalogs from the local Unity Catalog server.
+    cmds:
+      - '{{.UC_EXEC}} cli catalog list --output jsonPretty'
+
+  cli:
+    desc: Run bin/uc inside the Unity Catalog container, for example task uc:cli -- catalog list --output jsonPretty.
+    cmds:
+      - '{{.UC_EXEC}} cli {{.CLI_ARGS}}'
+
+  check-reader:
+    desc: Build the isolated DuckDB Iceberg reader and verify OIDC grants, AST gate, snapshot pinning, live revocation, and 0600 audit logs.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          image="localhost/contextbase-uc-reader:$DUCKDB_VERSION"
+          "$CONTAINER_ENGINE" build --build-arg DUCKDB_VERSION -f exec/uc/Containerfile.uc-reader -t "$image" exec/uc
+          python3 -sE exec/uc/uc_runner.py "$image"
+        '

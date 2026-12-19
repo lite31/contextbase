@@ -1,0 +1,72 @@
+version: '3'
+
+# Design: build the upstream checkout at AO_TAG. Compose connects the images
+# to both data sources. Host scripts use the web app or an existing mcpc session.
+
+vars:
+  AO_COMPOSE: >-
+    {{.RUN}} 'CONTAINER_ENGINE,AO_*,PG_PORT,PG_DATABASE,PG_READER_PASSWORD,DUCKDB{{if eq .TASK "ao:up"}},DEFAULT_MODELS_API_KEY{{end}}' -- sh -ec
+    'exec "$CONTAINER_ENGINE" compose -f compose.ao.yaml "$@"' --
+  # -sE keeps scripts/ on sys.path for sibling imports while ignoring PYTHON* overrides.
+  AO_CLIENT: '{{.RUN}} AO_APP_PORT,AO_ADMIN_EMAIL,AO_ADMIN_PASSWORD -- python3 -sE'
+  MCP_SESSION: '{{.MCP_SESSION | default "@contextbase"}}'
+
+tasks:
+  build:
+    desc: Build the pinned Auto Ontology server, frontend, and MCP images without patches.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          if [ "$(git -C "$AO_CHECKOUT" rev-parse --short=8 HEAD)" != "$AO_TAG" ]; then
+            echo "Set AO_CHECKOUT to an Auto Ontology checkout at $AO_TAG (currently $AO_CHECKOUT)." >&2
+            exit 1
+          fi
+          "$CONTAINER_ENGINE" build -t "localhost/auto-ontology:$AO_TAG" "$AO_CHECKOUT"
+          # Next.js bakes the shared service:db loopback URL into rewrites at build time.
+          "$CONTAINER_ENGINE" build --build-arg PYTHON_API_URL=http://127.0.0.1:3001 -t "localhost/auto-ontology-frontend:$AO_TAG" "$AO_CHECKOUT/frontend"
+          "$CONTAINER_ENGINE" build -t "localhost/auto-ontology-mcp:$AO_TAG" "$AO_CHECKOUT/mcp"
+        '
+
+  diagnostics:
+    desc: Verify Auto Ontology reads both data/contextbase.duckdb (station_sla_summary) and MiniPG readonly (station_targets).
+    cmds:
+      - '{{.AO_COMPOSE}} run --rm diagnostics'
+
+  up:
+    desc: Start Auto Ontology on loopback. Requires DEFAULT_MODELS_API_KEY.
+    cmds:
+      - '{{.AO_COMPOSE}} up -d --wait'
+
+  down:
+    desc: Stop and remove Auto Ontology containers while keeping the pgvector volume.
+    cmds:
+      - '{{.AO_COMPOSE}} down'
+
+  destroy:
+    desc: Stop Auto Ontology containers and delete the pgvector volume.
+    cmds:
+      - '{{.AO_COMPOSE}} down -v'
+
+  logs:
+    desc: Print Auto Ontology container logs. To follow them, run task ao:logs -- -f.
+    cmds:
+      - '{{.AO_COMPOSE}} logs {{.CLI_ARGS}}'
+
+  semantic-input:
+    desc: Apply config/semantic-input.json (custom prompts, glossary entries, and term descriptions) signed in as AO_ADMIN_EMAIL. Safe to rerun.
+    cmds:
+      - '{{.AO_CLIENT}} scripts/semantic_input.py'
+
+  compare:
+    desc: Query March 2025 Dutch Railways SLA summary via Auto Ontology (add NOTES=1 for calibrated note labels) and run scripts/compare.py.
+    vars:
+      NOTES: '{{.NOTES | default ""}}'
+    cmds:
+      - '{{.AO_CLIENT}} scripts/compare.py --mcp-session {{.MCP_SESSION | shellQuote}}{{if .NOTES}} --notes{{end}}'
+
+  check-unanswerable:
+    desc: Check an out-of-scope question via MCP or Auto Ontology API and confirm coverage is 0.
+    vars:
+      QUESTION: '{{.QUESTION | default "Which train passengers bought the most first-class snacks?"}}'
+    cmds:
+      - '{{.AO_CLIENT}} scripts/check_unanswerable.py --mcp-session {{.MCP_SESSION | shellQuote}} {{.QUESTION | shellQuote}}'

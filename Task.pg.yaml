@@ -1,0 +1,77 @@
+version: '3'
+
+# Design: one local MiniPG instance (data/contextbase.pgdb) hosts two databases.
+# `app` stores mutable OLTP tables (targets, notes, labels).
+# `unitycatalog` stores Unity Catalog OSS metadata and is created by `task uc:init` (Task.uc.yaml).
+
+tasks:
+  init:
+    desc: Initialize the local MiniPG store and application database if missing.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          test ! -d "$PG_STORE" || exit 0
+          mkdir -p "$(dirname "$PG_STORE")"
+          POSTGRES_DB="$PG_DATABASE" minipg init "$PG_STORE" --port "$PG_PORT"
+        '
+
+  serve:
+    desc: Run MiniPG on loopback in the foreground until Ctrl-C.
+    deps:
+      - init
+    cmds:
+      - >-
+        {{.PUBLIC}} 'exec minipg serve "$PG_STORE" -p "$PG_PORT"'
+
+  stop:
+    desc: Stop MiniPG. Succeeds when none is running.
+    cmds:
+      - >-
+        {{.PUBLIC}} 'minipg stop "$PG_STORE"'
+
+  status:
+    desc: Print the state of the MiniPG server. minipg exits 3 when none is running; run task -x pg:status to get that code.
+    cmds:
+      - >-
+        {{.PUBLIC}} 'minipg status "$PG_STORE"'
+
+  sql:
+    desc: Run one SQL statement, for example task pg:sql SQL="select current_database()". Starts a background server if needed.
+    deps:
+      - init
+    requires:
+      vars:
+        - SQL
+    # Pass SQL via an env var so quotes in SQL need no shell escaping.
+    env:
+      PG_SQL: '{{.SQL}}'
+    cmds:
+      - >-
+        {{.PUBLIC}} 'minipg shell "$PG_STORE" "$PG_SQL"'
+
+  shell:
+    desc: Open psql on the local MiniPG store.
+    deps:
+      - init
+    interactive: true
+    cmds:
+      - >-
+        {{.PUBLIC}} 'exec minipg shell "$PG_STORE"'
+
+  logs:
+    desc: Print the server's recent log. To follow it, run task pg:logs -- -f.
+    cmds:
+      - >-
+        {{.PUBLIC}} 'exec minipg logs "$PG_STORE" "$@"' -- {{.CLI_ARGS}}
+
+  readonly:
+    desc: Create or update the readonly Postgres role using PG_READER_PASSWORD. Safe to rerun.
+    deps:
+      - init
+    cmds:
+      # minipg exec clears the environment. Pass the URL-safe password over stdin, not argv.
+      - |
+        {{.RUN}} PG_STORE,PG_DATABASE,PG_READER_PASSWORD -- sh -ec '
+          printf "\\\\set reader_password %s\n" "$PG_READER_PASSWORD" |
+            minipg exec "$PG_STORE" -d "$PG_DATABASE" -- psql -X -q -v ON_ERROR_STOP=1 -f - -f exec/pg-readonly.sql
+        '

@@ -1,0 +1,24 @@
+# OAuth RFC 8414 §3.3 discovery proxy for Auto Ontology (mounted read-only at /etc/caddy/Caddyfile
+# by compose.ao.yaml). Caddy resolves {$APP_PORT}, {$MCP_PORT}, {$APP_URL}, and {$MCP_PUBLIC_URL}
+# at startup; flush_interval -1 streams SSE and MCP responses immediately.
+{
+	admin off
+	auto_https off
+}
+
+:{$APP_PORT} {
+	rewrite /.well-known/oauth-authorization-server/api/auth /api/auth/.well-known/oauth-authorization-server
+	reverse_proxy 127.0.0.1:3010 {
+		flush_interval -1
+	}
+}
+
+:{$MCP_PORT} {
+	handle /.well-known/oauth-protected-resource/mcp {
+		header Content-Type application/json
+		respond `{"resource":"{$MCP_PUBLIC_URL}/mcp","authorization_servers":["{$APP_URL}/api/auth"],"scopes_supported":[],"bearer_methods_supported":["header"],"resource_name":"Auto Ontology"}`
+	}
+	reverse_proxy 127.0.0.1:3013 {
+		flush_interval -1
+	}
+}

@@ -1,0 +1,21 @@
+{
+  "custom_prompts": [
+    "A Dutch railway station is identified by its uppercase NS station code (such as UT, SHL, ASD, RTD, or EHV), which station_targets.station_code, station_notes.station_code, and station_sla_summary.station_code all hold. When an answer lists stations, return that code in a column named station_code. Aggregate note labels by station_code before joining to departure counts so multi-label notes never double-count departures."
+  ],
+  "glossary": [
+    {
+      "name": "targeted station",
+      "description": "A Dutch railway megastation that has a monthly departure target in station_targets for the requested target_month (UT, SHL, ASD, RTD, and EHV for March 2025)."
+    },
+    {
+      "name": "affirmative note label",
+      "description": "A calibrated TypeSafe System One (jev) label stored in note_labels whose probability exceeded 0.7: track_closure, labor_disruption, severe_weather, or staffing_shortage. Absence of a row means negative (< 0.3) or unsettled ([0.3, 0.7])."
+    }
+  ],
+  "terms": [
+    {
+      "name": "Note Label",
+      "description": "An affirmative (> 0.7) calibrated disruption label reported by a station_notes entry: track_closure, labor_disruption, severe_weather, or staffing_shortage. Absence of a row means negative (< 0.3) or unsettled ([0.3, 0.7])."
+    }
+  ]
+}

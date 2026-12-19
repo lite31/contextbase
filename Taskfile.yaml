@@ -1,0 +1,81 @@
+version: '3'
+silent: true
+
+# Expand configuration in the child shell, after Varlock has validated it.
+vars:
+  RUN: varlock run --inject vars --filter
+  PUBLIC: "{{.RUN}} '!@sensitive' -- sh -ec"
+
+env:
+  COMPOSE_DISABLE_ENV_FILE: '1'
+  CONTEXTBASE_TASK: '{{.TASK}}'
+
+includes:
+  ao: Task.ao.yaml
+  data: Task.data.yaml
+  duckdb: Task.duckdb.yaml
+  pg: Task.pg.yaml
+  uc: Task.uc.yaml
+
+tasks:
+  config:
+    desc: Validate Contextbase settings and show masked values.
+    cmds:
+      - varlock load
+
+  demo:
+    aliases: [default]
+    desc: Apply the label policy to six station notes offline, without databases or API keys.
+    cmds:
+      - "{{.RUN}} '!@sensitive' -- python3 -I scripts/classify_notes.py --offline"
+
+  doctor:
+    desc: Check the local data stack before starting services. No provider keys needed.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          for tool in python3 minipg gomplate curl "$CONTAINER_ENGINE"; do
+            command -v "$tool" || { echo "Missing $tool on PATH. See README.md prerequisites." >&2; exit 1; }
+          done
+          "$CONTAINER_ENGINE" compose version
+          "$CONTAINER_ENGINE" info > /dev/null
+        '
+      - task: duckdb:check-cli
+      - echo 'Ready to start MiniPG with task pg:serve.'
+
+  test:
+    desc: Run offline Python unit tests under scripts/ and exec/uc/.
+    cmds:
+      - |
+        {{.PUBLIC}} '
+          python3 -I -m unittest discover -s scripts -p "*_test.py"
+          python3 -I -m unittest discover -s exec/uc -p "*_test.py"
+        '
+
+  check:evidence:
+    desc: Run deterministic offline verification of Dutch Railways (nl-railway, March 2025) evidence and SLA checks.
+    cmds:
+      - task: duckdb:file
+        vars:
+          FILE: exec/check-evidence.sql
+
+  check:boundary:
+    desc: Replay both label queries at 0.69, 0.70 and 0.71 in memory.
+    cmds:
+      - task: duckdb:check-cli
+      - '{{.RUN}} DUCKDB_AGENT_MODE -- duckdb -init /dev/null -bail :memory: -f exec/check-boundary.sql'
+
+  check:ossie:
+    desc: Round-trip the March metrics through disposable Auto Ontology catalogs and DuckDB.
+    cmds:
+      - |
+        {{.RUN}} AO_CHECKOUT,AO_TAG,CONTAINER_ENGINE,OSSIE_DB_PASSWORD,DUCKDB_VERSION -- sh -ec '
+          work=$(mktemp -d)
+          trap "rm -rf -- \"\$work\"" EXIT
+          git -C "$AO_CHECKOUT" archive -o "$work/ao.tar" "$AO_TAG" auto_ontology alembic alembic.ini pyproject.toml uv.lock vendor
+          tar -xf "$work/ao.tar" -C "$work"
+          UV_PROJECT_ENVIRONMENT="$work/.venv" uv sync --quiet --directory "$work" --python 3.12 --frozen --no-dev --no-install-project
+          script="$PWD/scripts/check_ossie.py"
+          cd "$work"
+          .venv/bin/python -I "$script"
+        '
